@@ -19,6 +19,7 @@ const BASE = `${ORIGIN}/api/direct-chat`;
 const NPM = "@ai-sdk/openai-compatible";
 const MODEL_TTL = 60 * 60 * 1000;
 const SESSION_LIMIT = 128;
+const SYSTEM_LIMIT = 1_500;
 const EXPIRED = "Rudder 登录已失效，请重新登录（浏览器登录态或 Cookie）。";
 
 const FALLBACK = [{ id: "th-rudder:free", label: "TH-Rudder" }];
@@ -176,7 +177,7 @@ function flatten(turns) {
 
 function keyOf(system, turns) {
   return createHash("sha256")
-    .update(system)
+    .update(system.slice(0, SYSTEM_LIMIT))
     .update("\n")
     .update(turns.map((turn) => `${turn.role}:${turn.text}`).join("\n"))
     .digest("hex");
@@ -215,7 +216,7 @@ async function createSession(cookie, model, signal) {
 
 async function configureSession(cookie, sessionId, { system, body }, options = {}) {
   const patch = {};
-  if (system) patch.system_prompt = system;
+  if (system) patch.system_prompt = system.slice(0, SYSTEM_LIMIT);
   if (body.temperature != null && Number.isFinite(Number(body.temperature))) {
     patch.temperature = Math.max(0, Math.min(2, Number(body.temperature)));
   }
@@ -230,7 +231,16 @@ async function configureSession(cookie, sessionId, { system, body }, options = {
     body: patch,
     ...options,
   });
-  if (!response.ok) throw new Error(`Rudder rejected session settings (HTTP ${response.status}): ${text.slice(0, 200)}`);
+  if (!response.ok) {
+    const error = new Error(`Rudder rejected session settings (HTTP ${response.status}): ${text.slice(0, 200)}`);
+    error.status = response.status;
+    throw error;
+  }
+}
+
+function sessionErrorResponse(error) {
+  const status = error.expired ? 401 : error.status ?? 502;
+  return errorResponse(status, error.message, error.expired ? "expired" : undefined);
 }
 
 function streamRequest(cookie, sessionId, content, model, signal) {
@@ -447,7 +457,7 @@ async function chat(input, init, cookie, sessions) {
     try {
       await configureSession(cookie, made.id, { system, body }, { signal: init.signal });
     } catch (error) {
-      return { error: { message: String(error?.message ?? error) } };
+      return { error: { message: String(error?.message ?? error), status: error?.status } };
     }
     const response = await streamRequest(cookie, made.id, flatten(turns), model, init.signal);
     return { id: made.id, response };
@@ -461,13 +471,13 @@ async function chat(input, init, cookie, sessions) {
       await response.text();
       sessions.delete(prefix);
       const started = await start();
-      if (started.error) return errorResponse(started.error.expired ? 401 : 502, started.error.message, started.error.expired ? "expired" : undefined);
+      if (started.error) return sessionErrorResponse(started.error);
       sessionId = started.id;
       response = started.response;
     }
   } else {
     const started = await start();
-    if (started.error) return errorResponse(started.error.expired ? 401 : 502, started.error.message, started.error.expired ? "expired" : undefined);
+    if (started.error) return sessionErrorResponse(started.error);
     sessionId = started.id;
     response = started.response;
   }

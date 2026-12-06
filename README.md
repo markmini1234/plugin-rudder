@@ -69,5 +69,6 @@ magpie provider test rudder th-rudder
 
 - 不支持 OpenAI tools / function calling；Rudder 的网页 API 本身没有 tools 字段。
 - 不支持图片、文件附件（网页 API 需要先调 `/api/direct-chat/upload`，暂未接）。
+- Rudder 的 `system_prompt` 最多 1500 字符；插件会截断到 1500，避免上游 400。Codex 这类超长系统提示只有前 1500 字符会生效。
 - `citation` 事件不会拼进回答正文；模型通常会在正文里自己引用来源。
 - 会话是服务端临时会话（`temporary: true`），插件进程重启后无法关联旧会话，会新建一个。
